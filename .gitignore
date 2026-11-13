@@ -1,12 +1,23 @@
-env/
-venv/
-.venv/
+# Generated vector indexes
+data/chroma_db/
+data/code_index/
 
+# Python environments
+.venv/
+venv/
+env/
+
+# Python cache and test artifacts
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
 
+# Environment variables and secrets
 .env
+.env.*
 
+# Local cloned repositories
 workspace/
-desktop.ini
+
+# Logs
+logs/
