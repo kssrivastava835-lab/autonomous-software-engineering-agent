@@ -1,3 +1,4 @@
+@'
 # Generated vector indexes
 data/chroma_db/
 data/code_index/
@@ -17,7 +18,11 @@ __pycache__/
 .env.*
 
 # Local cloned repositories
-workspace/
+/workspace/agent-test-repo/
+/workspace/autonomous-software-engineering-agent/
+/workspace/gent-test-repo/
+/workspace/__pycache__/
 
 # Logs
 logs/
+'@ | Set-Content .gitignore
