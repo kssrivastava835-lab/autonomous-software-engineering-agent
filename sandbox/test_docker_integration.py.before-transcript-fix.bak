@@ -1,0 +1,213 @@
+# sandbox/test_docker_integration.py
+
+"""Real Docker integration tests for the sandbox execution workflow."""
+
+from pathlib import Path
+
+import docker
+import pytest
+from docker.errors import DockerException
+
+from sandbox.docker_runner import DockerRunner
+from sandbox.result_parser import PytestResultParser
+from sandbox.schemas import TestExecutionRequest as RequestSchema
+
+
+IMAGE_NAME = "autonomous-agent-sandbox:1.0"
+
+
+@pytest.fixture
+def docker_client():
+    """Connect to the real Docker Engine and verify the sandbox image."""
+
+    client = docker.from_env(timeout=10)
+
+    try:
+        client.ping()
+        client.images.get(IMAGE_NAME)
+    except DockerException as exc:
+        client.close()
+        pytest.fail(f"Docker integration prerequisites failed: {exc}")
+
+    yield client
+
+    client.close()
+
+
+@pytest.fixture
+def runner(docker_client):
+    """Create a runner using the real Docker client."""
+
+    return DockerRunner(
+        image_name=IMAGE_NAME,
+        client=docker_client,
+    )
+
+
+def make_request(
+    repository_path: Path,
+    command=None,
+    timeout_seconds=30,
+):
+    """Create a validated execution request."""
+
+    return RequestSchema(
+        repository_path=repository_path,
+        command=command
+        or [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+        ],
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def test_real_container_executes_and_parses_passing_tests(
+    runner,
+    tmp_path,
+):
+    """Execute real pytest tests and parse their actual output."""
+
+    test_file = tmp_path / "test_sample.py"
+
+    test_file.write_text(
+        """
+def test_addition():
+    assert 2 + 3 == 5
+
+
+def test_string():
+    assert "agent".upper() == "AGENT"
+""",
+        encoding="utf-8",
+    )
+
+    request = make_request(tmp_path)
+
+    execution_result = runner.run(request)
+    parsed_result = PytestResultParser.parse(execution_result)
+
+    assert execution_result.status == "passed"
+    assert execution_result.exit_code == 0
+
+    assert parsed_result.tests_collected == 2
+    assert parsed_result.tests_passed == 2
+    assert parsed_result.tests_failed == 0
+    assert parsed_result.tests_skipped == 0
+
+
+def test_real_container_reports_failing_tests(
+    runner,
+    tmp_path,
+):
+    """Verify that an actual failing pytest command is reported."""
+
+    test_file = tmp_path / "test_failure.py"
+
+    test_file.write_text(
+        """
+def test_correct():
+    assert 2 + 2 == 4
+
+
+def test_incorrect():
+    assert 2 + 2 == 5
+""",
+        encoding="utf-8",
+    )
+
+    request = make_request(tmp_path)
+
+    execution_result = runner.run(request)
+    parsed_result = PytestResultParser.parse(execution_result)
+
+    assert execution_result.status == "failed"
+    assert execution_result.exit_code == 1
+
+    assert parsed_result.tests_collected == 2
+    assert parsed_result.tests_passed == 1
+    assert parsed_result.tests_failed == 1
+
+
+def test_real_container_cannot_modify_read_only_repository(
+    runner,
+    tmp_path,
+):
+    """Verify that the repository mount is read-only."""
+
+    request = make_request(
+        tmp_path,
+        command=[
+            "python",
+            "-c",
+            (
+                "from pathlib import Path; "
+                "Path('/workspace/forbidden.txt').write_text('blocked')"
+            ),
+        ],
+    )
+
+    execution_result = runner.run(request)
+
+    assert execution_result.status == "failed"
+    assert not (tmp_path / "forbidden.txt").exists()
+
+
+def test_real_container_timeout(
+    runner,
+    tmp_path,
+):
+    """Verify that a long-running process is stopped by the timeout."""
+
+    request = make_request(
+        tmp_path,
+        command=[
+            "python",
+            "-c",
+            "import time; time.sleep(15)",
+        ],
+        timeout_seconds=2,
+    )
+
+    execution_result = runner.run(request)
+
+    assert execution_result.status == "timed_out"
+    assert execution_result.error_message is not None
+    assert "2 seconds" in execution_result.error_message
+
+'''
+>> python -m pytest .\sandbox\test_docker_runner.py .\sandbox\test_result_parser.py -v
+================= test session starts ==================
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\kssri\OneDrive\Desktop\Autonomous Software Engineering Agent\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\kssri\OneDrive\Desktop\Autonomous Software Engineering Agent
+plugins: anyio-4.15.1
+collected 22 items                                      
+
+sandbox/test_docker_runner.py::test_valid_repository PASSED [  4%]
+sandbox/test_docker_runner.py::test_missing_repository_is_rejected PASSED [  9%]
+sandbox/test_docker_runner.py::test_file_path_is_rejected PASSED [ 13%]
+sandbox/test_docker_runner.py::test_docker_unavailable PASSED [ 18%]
+sandbox/test_docker_runner.py::test_missing_docker_image PASSED [ 22%]
+sandbox/test_docker_runner.py::test_container_start_failure PASSED [ 27%]
+sandbox/test_docker_runner.py::test_successful_execution PASSED [ 31%]
+sandbox/test_docker_runner.py::test_failed_execution PASSED [ 36%]
+sandbox/test_docker_runner.py::test_execution_timeout PASSED [ 40%]
+sandbox/test_docker_runner.py::test_docker_execution_error PASSED [ 45%]
+sandbox/test_docker_runner.py::test_container_security_configuration PASSED [ 50%]
+sandbox/test_docker_runner.py::test_cleanup_failure_is_reported PASSED [ 54%]
+sandbox/test_result_parser.py::test_all_tests_passed PASSED [ 59%]
+sandbox/test_result_parser.py::test_mixed_test_results PASSED [ 63%]
+sandbox/test_result_parser.py::test_no_tests_collected PASSED [ 68%]
+sandbox/test_result_parser.py::test_empty_output PASSED [ 72%]
+sandbox/test_result_parser.py::test_malformed_output PASSED [ 77%]
+sandbox/test_result_parser.py::test_unsupported_outcomes PASSED [ 81%]
+sandbox/test_result_parser.py::test_warnings_do_not_affect_test_count PASSED [ 86%]
+sandbox/test_result_parser.py::test_summary_in_stderr PASSED [ 90%]
+sandbox/test_result_parser.py::test_execution_information_is_preserved PASSED [ 95%]
+sandbox/test_result_parser.py::test_parser_does_not_change_execution_status PASSED [100%]
+
+================== 22 passed in 0.44s ==================
+(.venv) PS C:\Users\kssri\OneDrive\Desktop\Autonomous Software Engineering Agent> '''   
