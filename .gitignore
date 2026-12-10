@@ -1,21 +1,20 @@
-@'
-# Generated vector indexes
-data/chroma_db/
-data/code_index/
-
-# Python environments
-.venv/
-venv/
-env/
-
-# Python cache and test artifacts
+﻿# Python
 __pycache__/
 *.py[cod]
 .pytest_cache/
 
+# Virtual environments
+.venv/
+venv/
+env/
+
 # Environment variables and secrets
 .env
 .env.*
+
+# Generated vector indexes
+data/chroma_db/
+data/code_index/
 
 # Local cloned repositories
 /workspace/agent-test-repo/
@@ -25,4 +24,3 @@ __pycache__/
 
 # Logs
 logs/
-'@ | Set-Content .gitignore
